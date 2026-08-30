@@ -1992,3 +1992,80 @@ document.addEventListener('wheel', (e) => {
   // under the cursor, there's genuinely nothing to scroll — bail.
 }, { passive: false, capture: true });
 
+
+// ═════════════════════════════════════════════════════════════════════════════
+// STYLUS SCROLL LOCK — Apple Pencil and other pen input on touch screens
+// ═════════════════════════════════════════════════════════════════════════════
+// The capture canvas carries `touch-action: pan-x pan-y` so a reader can still
+// scroll the page with a finger while a draw tool is armed. That permission is
+// a property of the *element*, not of the input device, so it hands the same
+// licence to a stylus: once an Apple Pencil stroke picks up enough vertical
+// travel the browser claims the gesture as a pan, scrolls the page, and fires
+// `pointercancel` on the canvas — which `abortInFlightDraw` answers by deleting
+// the half-drawn stroke. Pages have no horizontal overflow to speak of, so
+// `pan-x` never claims anything, which is exactly why horizontal strokes always
+// survived and vertical ones vanished mid-draw.
+//
+// The effective touch-action is latched when the pointer goes down, so
+// rewriting it from `pointerdown` is already too late for the gesture in
+// flight. `preventDefault()` on the first *cancelable* `touchmove` is the one
+// mechanism that still applies mid-gesture, and it composes with touch-action
+// (both are restrictions — neither re-permits what the other forbade). Capture
+// phase and non-passive so we see that first touchmove before the page does and
+// before the compositor commits to a scroll.
+//
+// Scoped to stylus contacts: finger scroll, trackpad / wheel scroll, and every
+// non-drawing mode keep the behaviour they have today.
+
+// Pen contacts currently on the digitizer. `pointerdown` is dispatched before
+// `touchstart` for the same contact, so the id is already registered by the
+// time the touch stream for that contact starts.
+const activePenPointers = new Set();
+
+document.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'pen') activePenPointers.add(e.pointerId);
+}, { capture: true });
+
+const releasePenPointer = (e) => { activePenPointers.delete(e.pointerId); };
+document.addEventListener('pointerup', releasePenPointer, { capture: true });
+document.addEventListener('pointercancel', releasePenPointer, { capture: true });
+
+// Staleness backstop. A swallowed pointerup would otherwise leave a phantom pen
+// contact registered and lock finger scroll out for the rest of the tab's life.
+// No touches left on the glass means no pen on the glass either.
+const clearPenPointersIfIdle = (e) => {
+  if (e.touches.length === 0) activePenPointers.clear();
+};
+document.addEventListener('touchend', clearPenPointersIfIdle, { capture: true, passive: true });
+document.addEventListener('touchcancel', clearPenPointersIfIdle, { capture: true, passive: true });
+
+// WebKit — the engine every iPadOS browser runs on, Apple Pencil's actual home —
+// tags the contact itself. Checked alongside the pointer-id set so the lock
+// still engages if an engine ever dispatches touchstart ahead of pointerdown.
+function isStylusTouch(e) {
+  if (activePenPointers.size > 0) return true;
+  const list = e.touches.length ? e.touches : e.changedTouches;
+  for (const t of list) if (t.touchType === 'stylus') return true;
+  return false;
+}
+
+// Is the pen acting as a drawing instrument right now? Only then do we take its
+// scroll away.
+function stylusScrollLocked(target) {
+  if (moveDragState) return true; // dragging a marker in select mode
+  if (!captureSvg || captureSvg.style.display !== 'block') return false;
+  // Draw canvas is up. Adnota's other chrome (dock, scratch pad, HUDs) scrolls
+  // on its own and must keep doing so — lock only the drawing surface itself
+  // and the page underneath it.
+  const ui = target && target.closest ? target.closest('[data-adnota-ui]') : null;
+  return !ui || captureSvg.contains(target);
+}
+
+document.addEventListener('touchmove', (e) => {
+  // Non-cancelable means the browser already committed to a scroll; calling
+  // preventDefault here does nothing but log a console warning.
+  if (!e.cancelable) return;
+  if (!isStylusTouch(e)) return;
+  if (!stylusScrollLocked(e.target)) return;
+  e.preventDefault();
+}, { passive: false, capture: true });
