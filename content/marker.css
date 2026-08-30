@@ -8,12 +8,16 @@
   height: 100vh;
   z-index: 2147483645;
   pointer-events: auto;
-  /* touch-action: pan-x pan-y so trackpad scroll passes through on normally-
-     scrolling documents without any JS forwarding. App shells with
+  /* touch-action: pan-x pan-y so finger / trackpad scroll passes through on
+     normally-scrolling documents without any JS forwarding. App shells with
      overflow:hidden body still need the wheel-forwarding handler in
      marker.js since the browser's native scroll-chain dies on the canvas
      when no ancestor is scrollable. Mid-stroke scroll is blocked by that
-     same handler regardless. Pinch-zoom etc. stays disabled. */
+     same handler regardless. Pinch-zoom etc. stays disabled.
+     Stylus input is deliberately NOT covered by this permission: it is
+     revoked per-contact by the STYLUS SCROLL LOCK block in marker.js, so an
+     Apple Pencil stroke can travel vertically without the browser claiming
+     the gesture as a pan and pointercancel-ing the half-drawn stroke. */
   touch-action: pan-x pan-y;
   /* Cursor is set inline from marker.js using the bicolor SVG crosshair so it
      matches the rest of the app — see initCaptureOverlay. The `data-adnota-ui`
